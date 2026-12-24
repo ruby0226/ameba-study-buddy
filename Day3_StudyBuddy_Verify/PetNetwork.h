@@ -20,10 +20,11 @@ public:
         if (!lock) return false;
         return xTaskCreate(run, "PetWeb", 8192, this, 1, NULL) == pdPASS;
     }
-    void publish(const char *csvLine, const char *stateLine, const char *petLine) {
+    void publish(const char *csvLine, const char *stateLine, const char *petLine, const char *sensorLine = "") {
         if (!lock) return;
         xSemaphoreTake(lock, portMAX_DELAY);
         snprintf(csv, sizeof(csv), "%s", csvLine);
+        snprintf(sensor, sizeof(sensor), "%s", sensorLine);
         snprintf(state, sizeof(state), "%s", stateLine);
         snprintf(pet, sizeof(pet), "%s", petLine);
         ++sequence;
@@ -64,7 +65,7 @@ private:
     enum { EVENT_COUNT = 32 };
     WiFiServer server{80, TCP_MODE, NON_BLOCKING_MODE};
     SemaphoreHandle_t lock = NULL;
-    char csv[700] = {}, state[300] = {}, pet[250] = {};
+    char csv[700] = {}, state[300] = {}, pet[250] = {}, sensor[120] = {};
     char events[EVENT_COUNT][80] = {};
     unsigned long sequence = 0, eventId = 0, heartbeat = 0;
     bool seen = false;
@@ -128,6 +129,7 @@ private:
         body += "NET,"; body += sequence; body += ','; body += eventId; body += ','; body += heartbeat; body += '\n';
         if (sequence) {
             body += csv; body += '\n'; body += state; body += '\n'; body += pet; body += '\n';
+            if (sensor[0]) { body += sensor; body += '\n'; }
         }
         body += careLine();
         body += planLine(millis());

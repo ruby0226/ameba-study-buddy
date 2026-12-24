@@ -29,6 +29,8 @@ const send=s=>context.applySnapshot(s);
 async function main(){
  // 解析：壞資料一律丟掉
  assert.equal(context.parseLife('PET,broken'),null);
+ assert.equal(context.parseSensor('SENSOR,broken'),null);
+ assert.equal(context.sensorText(context.parseSensor('SENSOR,10,-1,0,0,0,0')),'超音波 量不到　光線 亮');
  assert.equal(context.parseCare('CARE,1,1,1,100,0,0,1,300,0,1'),null);
  assert.equal(context.parseState('STATE,0,MANUAL,0,0,0,A,0,0,-,0,0,0,0'),null);
  assert.equal(context.parsePlan('PLAN,1,4,1,1,1,0,0,0,1,2,1,2,1,2'),null,'unknown phase');
@@ -82,6 +84,14 @@ async function main(){
  // 斷線：暫停、不補叫
  now+=3500;run('render()');assert.equal(run('fresh()'),false);assert.equal(element('feedButton').disabled,true);
  const before=chirps;send(snapshot(15,life('TIRED',2)));assert.equal(chirps,before,'reconnect does not replay old chirps');
+ // 距離和光線由同一筆快照更新，持續靠近時只叫一次
+ send(snapshot(16,life(),care(4,2,1),'SENSOR,16,18,1,1,1,1'));
+ assert.match(element('sensorLine').textContent,/18 公分.*坐太近了.*光線 暗.*太暗了/);
+ const warned=chirps;assert.ok(warned>before);
+ send(snapshot(17,life(),care(4,2,1),'SENSOR,17,19,1,1,1,1'));
+ assert.equal(chirps,warned);
+ send(snapshot(18,life(),care(4,2,1),'SENSOR,18,45,0,0,0,1'));
+ assert.equal(element('sensorLine').textContent,'超音波 45 公分　光線 亮');
  // 重開機：清掉計畫
  send(`NET,1,0,10\nSTATE,10,STUDYING,0,0,0,A,0,0,-,0,0,0,0\n${life()}\n${care(1,0,0,999)}\n${planLine()}`);assert.equal(run('plan.phase'),'NONE');
  await context.disconnect();assert.equal(run('networkEnabled'),false);

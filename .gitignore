@@ -1,14 +1,32 @@
+# 本機設定與編譯產物
 .build/
 .vscode/c_cpp_properties.json
 .vscode/settings.json
-Day3_StudyBuddy_Verify/WiFiSecrets.h
+WiFiSecrets.h
+__pycache__/
 *.log
 ~$*
+
+# 只保留互動版 README 使用的接線圖
+/output/*
+!/output/pdf/
+/output/pdf/*
+!/output/pdf/啾啾_互動版_接線與手作設計圖.pdf
 影片/
-proposal/第一週_*
-proposal/第二週_進度說明*.docx
-scripts/report-week2.local.json
-scripts/build-week2-word.ps1
-proposal/第三週_*
-scripts/report-week3.local.json
-scripts/build-week3-word.ps1
+
+# 課堂草稿、報告及個人錄影素材
+/作業要求.txt
+/第一週_*.md
+/proposal/
+scripts/report-*.local.json
+scripts/report-final-*.json
+scripts/build-week*-word.ps1
+scripts/build-final-*.ps1
+scripts/build-final-video.js
+scripts/build-report-wiring.js
+
+# 舊版組裝圖的產生工具
+scripts/build-box-guide.js
+scripts/build-wiring-guide.js
+scripts/build-chick-guide.py
+scripts/build-light-guide.py

@@ -1,0 +1,3 @@
+# 嵌入網頁時以 LF 比對，Windows checkout 也要保持一致。
+web/pet_test.html text eol=lf
+Day3_StudyBuddy_Verify/PetWebPage.h text eol=lf

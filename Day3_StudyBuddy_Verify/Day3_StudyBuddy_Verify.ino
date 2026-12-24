@@ -13,6 +13,9 @@
 #include "PetLife.h"
 #include "PetNetwork.h"
 #include "PetSound.h"
+// 期末加的感測器：超音波量距離，光敏板看亮暗
+#include "DistanceLogic.h"
+#include "StudyBuddy.h"
 
 // YOLO 漏看時用畫面比對繼續追，改成 0 就只靠 YOLO
 #ifndef USE_VISUAL_TRACK
@@ -73,6 +76,18 @@ bool soundReady = false, lastNoisy = false;
 
 // 0 是全畫面，先別裁掉人
 #define DESK_ROI_TOP 0.0f
+
+// 超音波 Trig 12、Echo 11（經電阻），光敏板 DO 接 16，暗的時候是 HIGH
+#define SONAR_TRIG_PIN 12
+#define SONAR_ECHO_PIN 11
+#define LIGHT_DO_PIN   16
+DistanceLogic::Median5 sonarFilter;
+DistanceLogic::Monitor sonarMonitor;
+Study::Lamp lamp;
+unsigned long sensorAt = 0;
+// Echo 用中斷記時間，不在主迴圈裡空等回波，網頁和鏡頭才不會被卡住
+volatile uint8_t echoPhase = 0;   // 0 沒在量，1 等回波開始，2 等回波結束，3 量好了
+volatile uint32_t echoRise = 0, echoUs = 0;
 
 // 有接燈再改成 1
 #define USE_RGB_LED 0
@@ -322,6 +337,37 @@ void updateLed(StudyState s, unsigned long now)
 }
 #endif
 
+void echoChanged()
+{
+    const uint32_t t = micros();
+    if (echoPhase == 1) { echoRise = t; echoPhase = 2; }
+    else if (echoPhase == 2) { echoUs = t - echoRise; echoPhase = 3; }
+}
+
+// 每 100 毫秒量一次距離、看一次亮暗，有事就送事件給網頁
+void sensorTick(unsigned long now, bool seatedByCamera)
+{
+    if (now - sensorAt < 100) return;
+    sensorAt = now;
+    // 先收上一次的結果，100 毫秒內沒量完就當量不到，再送下一次
+    const uint32_t us = echoPhase == 3 && echoUs <= 25000UL ? echoUs : 0;
+    const bool measured = echoPhase != 0;
+    echoPhase = 1;
+    digitalWrite(SONAR_TRIG_PIN, HIGH);
+    delayMicroseconds(10);
+    digitalWrite(SONAR_TRIG_PIN, LOW);
+    if (!measured) return;
+    sonarFilter.push(DistanceLogic::toCm(us));
+    const DistanceLogic::Events e = sonarMonitor.update(sonarFilter.value(), false, now);
+    if (e.closeStart) petEvent("TOO_CLOSE", now);
+    if (e.closeEnd) petEvent("CLOSE_OK", now);
+    if (e.wave) petEvent("WAVE", now);
+    const Study::LampEvent l = lamp.update(digitalRead(LIGHT_DO_PIN) == HIGH, seatedByCamera || sonarMonitor.present, now);
+    if (l == Study::TAP) petEvent("TAP", now);
+    if (l == Study::TOO_DIM) petEvent("TOO_DIM", now);
+    if (l == Study::RESTORED) petEvent("LIGHT_OK", now);
+}
+
 void printRtspUrl()
 {
     Serial.print("Network URL for RTSP Streaming: rtsp://");
@@ -339,6 +385,11 @@ void setup()
         Serial.println("ERROR,detection mutex allocation failed");
         while (true) delay(1000);
     }
+
+    pinMode(SONAR_TRIG_PIN, OUTPUT);
+    digitalWrite(SONAR_TRIG_PIN, LOW);
+    attachInterrupt(SONAR_ECHO_PIN, echoChanged, CHANGE);
+    pinMode(LIGHT_DO_PIN, INPUT_PULLUP);
 
 #if USE_RGB_LED
     pinMode(LED_R_PIN, OUTPUT);
@@ -554,6 +605,8 @@ void loop()
         seated = false;
     }
 
+    sensorTick(now, seatedNow);
+
     const bool webAlive = petNetwork.alive();
     const PetLife::Presence presence = seatedNow ? PetLife::AT_DESK :
         state == ST_AWAY ? PetLife::AWAY : PetLife::UNKNOWN;
@@ -603,7 +656,9 @@ void loop()
         snprintf(status_str, sizeof(status_str), "P:%d B:%d M:%d L:%d - %s", hasPerson, hasBook, hasPhone, hasLaptop, stateName(state));
     }
     OSD.drawText(CHANNEL, 20, 20, status_str, OSD_COLOR_CYAN);
-    const IPAddress liveIp = WiFi.localIP();
+    // 網址每秒更新一次就好，不要每圈都去問 Wi-Fi
+    static IPAddress liveIp = ip;
+    if (logDue) liveIp = WiFi.localIP();
     char webUrl[64];
     snprintf(webUrl, sizeof(webUrl), "WEB: http://%u.%u.%u.%u/", liveIp[0], liveIp[1], liveIp[2], liveIp[3]);
     OSD.drawText(CHANNEL, 20, 60, webUrl, OSD_COLOR_CYAN);
@@ -635,8 +690,14 @@ void loop()
                petLife.generation, petLife.reminders, petLife.paused,
                (unsigned long)(petLife.remindMs / 1000), (unsigned long)(petLife.restGoalMs / 1000),
                (unsigned long)(petLife.decayMs / 1000), PET_DEMO, petLife.started);
-        petNetwork.publish(csvLine.c_str(), stateLine, petLine);
-        Serial.println(csvLine); Serial.println(stateLine); Serial.println(petLine);
+        // 距離單位是公分，量不到是 -1
+        char sensorLine[96];
+        const float cm = sonarFilter.value();
+        snprintf(sensorLine, sizeof(sensorLine), "SENSOR,%lu,%d,%d,%d,%d,%d", now / 1000,
+                 DistanceLogic::valid(cm) ? (int)(cm + 0.5f) : -1, (int)lamp.dark, (int)sonarMonitor.tooClose,
+                 (int)lamp.dim, (int)sonarMonitor.present);
+        petNetwork.publish(csvLine.c_str(), stateLine, petLine, sensorLine);
+        Serial.println(csvLine); Serial.println(stateLine); Serial.println(petLine); Serial.println(sensorLine);
 #if USE_VISUAL_TRACK
         char visLine[64];
         snprintf(visLine, sizeof(visLine), "VIS,%lu,%u,%u,%u,%u", now / 1000, grabOk, grabTries,

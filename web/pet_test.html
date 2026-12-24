@@ -107,6 +107,7 @@ input[aria-invalid=true]{border-color:var(--red);background:#fff0ec}
    <div class="row"><strong id="activityTitle">等你設定計畫</strong><span class="chip" id="rewardStatus">獎勵等待中</span></div>
    <p id="activityDescription">在右邊設定目的、時間、專注間隔與休息時間，就能開始。</p>
    <p id="trackLine"></p>
+   <p id="sensorLine"></p>
    <div class="row" style="flex-wrap:nowrap"><span style="font-size:12px;white-space:nowrap">活力</span><div class="bar" style="flex:1"><i id="energyFill"></i></div><span id="energyLabel" style="font-size:12px;min-width:3em;text-align:right">--</span></div>
   </div>
  </section>
@@ -224,13 +225,14 @@ const ACTIVITIES={
  PAUSED:['暫停一下，等你回來','暫時看不清楚或連線中斷，學習進度先保留。','獎勵已暫停'],
  DEAD:['先好好休息，再迎接新生命','離開桌前完成一次休息，小屋會迎來新的蛋。','獎勵已暫停']
 };
-const EVENTS={WELCOME:'你回到桌前，啾啾也準備好了。',LEAVE:'離開桌前，伸個懶腰。',REMIND:'專注時間到，帶啾啾休息一下吧。',WEAK:'啾啾有點累了，這次真的要休息囉。',DIED:'啾啾累倒了。完成休息後，會迎來新的蛋。',RESTED:'好好休息過，重新充滿活力。',REBORN:'一顆新的蛋，等你一起慢慢養大。',PLAN_SET:'小屋收到新的學習計畫。',PLAN_START:'計畫開始，啾啾陪你專心。',GOAL:'達成這次的總目標時間！',NOISY:'周圍有點熱鬧。',QUIET:'環境又安靜下來了。'};
+const EVENTS={WELCOME:'你回到桌前，啾啾也準備好了。',LEAVE:'離開桌前，伸個懶腰。',REMIND:'專注時間到，帶啾啾休息一下吧。',WEAK:'啾啾有點累了，這次真的要休息囉。',DIED:'啾啾累倒了。完成休息後，會迎來新的蛋。',RESTED:'好好休息過，重新充滿活力。',REBORN:'一顆新的蛋，等你一起慢慢養大。',PLAN_SET:'小屋收到新的學習計畫。',PLAN_START:'計畫開始，啾啾陪你專心。',GOAL:'達成這次的總目標時間！',NOISY:'周圍有點熱鬧。',QUIET:'環境又安靜下來了。',TOO_CLOSE:'坐太近了，往後一點保護眼睛。',CLOSE_OK:'距離剛剛好。',WAVE:'啾啾看到你揮手了。',TAP:'你摸了摸啾啾的頭。',TOO_DIM:'桌面太暗了，開個檯燈吧。',LIGHT_OK:'光線變亮了，謝謝你。'};
 const PURPOSES=['讀書','電腦作業','讀書＋電腦'];
 const GROWTH=[['小小的蛋',0],['小絨球',1],['小探險家',3],['陪讀夥伴',8],['小屋守護者',16]];
 const TRACK_NAMES={book:'書本',phone:'手機',laptop:'筆電',keyboard:'鍵盤',mouse:'滑鼠'};
+let sensor=null;
 let current={state:'UNKNOWN',desk:0,study:0,computer:0,tracks:[]},life=null,care=null,plan=null,lastSnapshotAt=0;
 let networkEnabled=false,networkTask=null,networkAbort=null,epoch=0,lastSequence=-1,lastBoardMs=-1,eventCursor=-1,suppressSound=true;
-let soundEnabled=true,audio=null,feedBusy=false,feedAbort=null,planBusy=false,toastUntil=0,celebrateUntil=0,eatUntil=0,petUntil=0;
+let soundEnabled=true,audio=null,feedBusy=false,feedAbort=null,planBusy=false,toastUntil=0,celebrateUntil=0,eatUntil=0,petUntil=0,waveUntil=0,lightUntil=0;
 let memories=[],eventIds=new Set(),stage=-1,phoneSeconds=0,palmMode=false,toy=null,restDismissed=false,formTouched=false;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 function fmt(s){s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+':'+String(m).padStart(2,'0'):String(m).padStart(2,'0'))+':'+String(x).padStart(2,'0');}
@@ -249,6 +251,9 @@ function parseLife(line){
 }
 function parseTracks(text){if(!text||text==='-')return [];return text.split('|').map(p=>p.split('-')).filter(p=>p.length===4&&Object.hasOwn(TRACK_NAMES,p[0])&&integers(p.slice(1))).map(p=>({name:TRACK_NAMES[p[0]],id:Number(p[1]),seconds:Number(p[2]),lost:p[3]==='1'})).slice(0,4);}
 function trackText(tracks){return tracks.length?'持續追蹤：'+tracks.map(t=>`${t.name} #${t.id} · ${t.lost?'暫時看不到，等它回來':fmt(t.seconds)}`).join('　'):'';}
+// 超音波和光敏板：距離公分（-1 量不到）、暗、太近、太暗、在座
+function parseSensor(line){const f=line.trim().split(',');if(f.length!==7||f[0]!=='SENSOR'||!f.slice(1).every(v=>/^-?\d+$/.test(v)))return null;const n=i=>Number(f[i]);return {cm:n(2),dark:n(3)===1,close:n(4)===1,dim:n(5)===1,near:n(6)===1};}
+function sensorText(v){return v?`超音波 ${v.cm<0?'量不到':v.cm+' 公分'}${v.close?'，坐太近了':''}　光線 ${v.dark?'暗':'亮'}${v.dim?'，太暗了':''}`:'';}
 function parseState(line){const f=line.split(',');if(f.length<14||f[0]!=='STATE'||!Object.hasOwn(STATES,f[2])||f[6]!=='A'||!integers([f[1],f[3],f[4],f[5],f[12],f[13]])||Number(f[12])>1||Number(f[13])>1)return null;return {state:f[2],desk:Number(f[3]),study:Number(f[4]),computer:Number(f[5]),phone:f[12]==='1',noisy:f[16]==='1',tracks:parseTracks(f[17])};}
 function parseCare(line){const f=line.trim().split(',');if(f.length!==11||f[0]!=='CARE'||!integers(f.slice(1)))return null;const n=i=>Number(f[i]);if(n(4)>99||!n(3)||!n(8)||n(7)>n(8)||n(10)>1)return null;return {boot:n(1),revision:n(2),generation:n(3),food:n(4),feeds:n(5),learned:n(6),next:n(7),goal:n(8),lastFeed:n(9),available:!!n(10)};}
 function parsePlan(line){
@@ -286,11 +291,14 @@ function applySnapshot(text){
    if(next.phase==='WEAK'&&life.phase!=='WEAK')chirp('weak');
    else if(next.phase==='TIRED'&&next.reminders>life.reminders)chirp('remind');
   }
+  const nextSensor=parseSensor(lines.find(l=>l.startsWith('SENSOR,'))||'');
+  if(nextSensor&&nextSensor.close&&!sensor?.close&&!quiet)chirp('remind');
+  sensor=nextSensor||sensor;
   current=state;life=next;lastSnapshotAt=Date.now();lastSequence=seq;suppressSound=false;
  }
  if(nextCare)receiveCare(nextCare,quiet);
  receivePlan(nextPlan,quiet);
- if(!quiet)for(const line of lines){const f=line.split(',');if(f[0]!=='EVENT'||f.length!==4||!integers(f.slice(1,3))||eventIds.has(f[2]))continue;eventIds.add(f[2]);if(eventIds.size>300)eventIds.delete(eventIds.values().next().value);const label=EVENTS[f[3]];if(label)remember(label);}
+ if(!quiet)for(const line of lines){const f=line.split(',');if(f[0]!=='EVENT'||f.length!==4||!integers(f.slice(1,3))||eventIds.has(f[2]))continue;eventIds.add(f[2]);if(eventIds.size>300)eventIds.delete(eventIds.values().next().value);const label=EVENTS[f[3]];if(label)remember(label);const at=Date.now();if(f[3]==='TAP')petUntil=at+2500;else if(f[3]==='WAVE')waveUntil=at+2600;else if(f[3]==='LIGHT_OK')lightUntil=celebrateUntil=at+2200;}
  eventCursor=Number(net[2]);lastBoardMs=board;render();
 }
 function pollNetwork(){
@@ -374,6 +382,7 @@ function render(){
  $('connectionDot').classList.toggle('online',connected());$('modeChip').textContent=m==='READY'?'連線中':m==='PAUSED'?'暫停':m==='NOPLAN'?'未設定':STATES[current.state]||'陪伴中';
  $('activityTitle').textContent=a[0];$('activityDescription').textContent=a[1];$('rewardStatus').textContent=a[2];
  $('trackLine').textContent=connected()&&current.tracks?trackText(current.tracks):'';
+ $('sensorLine').textContent=connected()?sensorText(sensor):'';
  $('energyLabel').textContent=life?life.energy+'%':'--';setBar('energyFill',(life?.energy||0)/100);
  $('connectLabel').textContent=connected()?'已連線':'重新連線';$('connectButton').disabled=connected();
  // 互動區
@@ -456,6 +465,8 @@ function bubble(c,x,y,s,kind){
  if(kind==='heart')heart(c,ix,iy,s);else if(kind==='z')zee(c,ix+s,iy-s/2,s);else if(kind==='q')sprite(c,['GGG.','...G','.GG.','....','.G..'],ix+s,iy-s/2,s,{G:'#3a3026'});
  else if(kind==='pause')sprite(c,['G.G','G.G','G.G','G.G'],ix+s,iy,s,{G:'#3a3026'});else if(kind==='moon')sprite(c,['.GG.','G...','G...','.GG.'],ix,iy,s,{G:'#4f7f9c'});
  else if(kind==='book')sprite(c,['RRRRR','RWRWR','RWRWR','RRRRR'],ix,iy,s,PAL);
+ else if(kind==='alert')sprite(c,['.R.','.R.','.R.','...','.R.'],ix+s,iy-s/2,s,PAL);
+ else if(kind==='bulb')sprite(c,['.AAA.','AAAAA','AAAAA','.AAA.','.GGG.'],ix,iy-s/2,s,{...PAL,G:'#7a6a58'});
  else if(kind==='sweat')sprite(c,['..B..','.BBB.','BBBBB','.BBB.'],ix,iy,s,{B:'#7fb7d6'});else if(kind==='star')sprite(c,['..A..','AAAAA','.AAA.','A...A'],ix,iy,s,PAL);
 }
 // 房間：左邊書桌、中間地毯、右邊床和飯碗
@@ -512,6 +523,18 @@ function phoneScene(c,W,H,s,t){
  drawChick(c,cx,cy,cs,{eye:Math.floor(t/1500)%4===0?'happy':'open',wing:Math.floor(t/350)%2,feet:2,stage});
  c.restore();c.fillStyle='#5b544b';c.fillRect(px0+pw*.4,py0+ph-4*s,pw*.2,s);
 }
+// 坐太近：房間閃紅框，好大一隻小雞貼過來搖頭、揮翅膀，頭上紅色驚嘆號
+function closeScene(c,W,H,s,ts){
+ room(c,W,H,s,'');const blink=reduced.matches?1:Math.floor(ts/250)%2;
+ c.fillStyle=blink?'rgba(209,52,47,.22)':'rgba(209,52,47,.08)';c.fillRect(0,0,W,H);
+ c.fillStyle=blink?'#d1342f':'#ffd23f';const b=4*s;c.fillRect(0,0,W,b);c.fillRect(0,H-b,W,b);c.fillRect(0,0,b,H);c.fillRect(W-b,0,b,H);
+ const big=Math.max(4,Math.floor(Math.min(W/22,H/20))),shake=reduced.matches?0:Math.round(Math.sin(ts/45)*1.5*s);
+ const x=W/2-8*big+shake,y=H-15*big;
+ drawChick(c,x,y,big,{stage,eye:'x',wing:Math.floor(ts/110)%2,feet:2,face:1});
+ const bs=Math.max(s,Math.floor(big/2));bubble(c,x+13*big,y-6*bs,bs,'alert');bubble(c,x+14*big,y+4*big,bs,'sweat');
+ // 往後退的箭頭
+ if(!reduced.matches){const off=(ts/30)%(6*s);c.fillStyle='#fffaf0';for(const dir of [-1,1]){const ax=W/2+dir*(W*.36)+dir*off;sprite(c,dir<0?['..G','.GG','GGG','.GG','..G']:['G..','GG.','GGG','GG.','G..'],ax,H*.35,2*s,{G:'#fffaf0'});}}
+}
 const scene={w:0,h:0,s:2,x:0,tx:0,face:1,next:0,last:0,chickBox:null};
 function stageFrame(ts){
  const cv=$('stage'),c=cv.getContext&&cv.getContext('2d');if(!c){requestAnimationFrame(stageFrame);return;}
@@ -519,6 +542,7 @@ function stageFrame(ts){
  if(cv.width!==Math.round(cw*dpr)||cv.height!==Math.round(ch*dpr)){cv.width=Math.round(cw*dpr);cv.height=Math.round(ch*dpr);}
  c.imageSmoothingEnabled=false;const W=cv.width,H=cv.height,s=Math.max(2,Math.floor(Math.min(W/150,H/120)));scene.s=s;
  const t=reduced.matches?0:ts,m=mode(),now=Date.now(),dt=Math.min((ts-scene.last)/1000||0,.05);scene.last=ts;
+ if(connected()&&sensor?.close&&m!=='DEAD'&&m!=='READY'){closeScene(c,W,H,s,ts);scene.chickBox=null;requestAnimationFrame(stageFrame);return;}
  if(m==='PHONE'){phoneScene(c,W,H,s,t);scene.chickBox=null;requestAnimationFrame(stageFrame);return;}
  const tint=m==='STUDYING'?'read':m==='COMPUTER'?'type':'';const r=room(c,W,H,s,tint);
  const cs=s*2,baseY=H-12*s-16*cs+2*cs;let cx=scene.x,face=scene.face,o={stage,face},bub=null;
@@ -531,6 +555,7 @@ function stageFrame(ts){
  }
  if(m==='DEAD'){cx=W/2-8*cs;o={...o,gray:true,eye:'x',halo:true,feet:2};c.save();drawChick(c,cx,baseY+4*cs,cs,o);c.restore();bubble(c,cx+15*cs,baseY-4*cs,s,'moon');}
  else if(m==='AWAY'){cx=r.bed.x;o={...o,eye:'closed',feet:2,face:-1};drawChick(c,cx,r.bed.y-10*cs+(Math.floor(ts/900)%2?s:0),cs,o);zee(c,cx+14*cs,r.bed.y-14*cs-((ts/60)%(10*s)),s);}
+ else if(now<waveUntil){o={...o,eye:'happy',wing:Math.floor(ts/120)%2,feet:2};drawChick(c,scene.x,baseY-Math.abs(Math.sin(ts/140))*3*s,cs,{...o,face:scene.face});bub=Math.floor(ts/300)%2?'star':null;}
  else if(m==='STUDYING'){const at=W*.30;if(walk(at,40)){scene.face=1;o={...o,glasses:true,eye:Math.floor(ts/2600)%5===0?'closed':'open',feet:2};book(c,scene.x+13*cs,baseY+10*cs,s,Math.floor(ts/1300)%3===0);}else o.glasses=true;drawChick(c,scene.x,baseY+(o.feet===2&&Math.floor(ts/1300)%2?s:0),cs,{...o,face:scene.face});bub='book';}
  else if(m==='COMPUTER'){const at=W*.24;if(walk(at,40)){scene.face=1;o={...o,feet:2,wing:Math.floor(ts/160)%2,eye:'open'};laptop(c,scene.x+15*cs,baseY+5*cs,s,ts);}drawChick(c,scene.x,baseY,cs,{...o,face:scene.face});}
  else if(Date.now()<eatUntil){if(walk(r.bowl.x-14*cs,70)){scene.face=1;o={...o,peck:Math.floor(ts/260)%2,feet:0};}drawChick(c,scene.x,baseY,cs,{...o,face:scene.face});bub=null;}
@@ -542,6 +567,8 @@ function stageFrame(ts){
   let y=baseY;if(toyInfo?.hop||now<celebrateUntil)y-=Math.abs(Math.sin(ts/150))*5*s,o.feet=2;
   if(now<petUntil)o.eye='happy',bub='heart';drawChick(c,scene.x,y,cs,{...o,face:scene.face});
  }
+ if(connected()&&sensor?.dark&&m!=='READY'){c.fillStyle='rgba(18,22,46,.62)';c.fillRect(0,0,W,H);if(m!=='AWAY'&&m!=='DEAD'&&(reduced.matches||Math.floor(ts/400)%2))bubble(c,scene.x+(scene.face>0?14:-8)*cs,baseY-14*cs,s,'bulb');}
+ if(now<lightUntil){c.fillStyle=`rgba(255,236,150,${((lightUntil-now)/2200*.55).toFixed(3)})`;c.fillRect(0,0,W,H);}
  if(m!=='DEAD'&&m!=='AWAY'){scene.chickBox={x:scene.x,y:baseY,w:16*cs,h:16*cs};if(now<petUntil&&!reduced.matches)for(let i=0;i<3;i++)heart(c,scene.x+(3+i*5)*cs,baseY-((ts/12+i*40)%(20*s)),s);if(bub)bubble(c,scene.x+(scene.face>0?14:-8)*cs,baseY-6*cs,s,bub);if(now<celebrateUntil)for(let i=0;i<4;i++)bubble(c,scene.x+(i*6-4)*cs,baseY-10*cs-(i%2)*4*s,s,'star');}
  requestAnimationFrame(stageFrame);
 }
